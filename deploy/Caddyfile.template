@@ -1,0 +1,20 @@
+# Generated values use a static LAN IP and a user-level HTTPS port so no root daemon is required.
+https://{{LAN_HOST}}:{{LAN_PORT}} {
+    tls internal
+    encode zstd gzip
+
+    @outside_lan not remote_ip {{ALLOWED_CIDRS}}
+    respond @outside_lan "Forbidden" 403
+
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8788
+    }
+
+    handle /ai-bundles/* {
+        reverse_proxy 127.0.0.1:8788
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:{{WEB_PORT}}
+    }
+}

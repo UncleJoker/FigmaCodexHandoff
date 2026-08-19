@@ -1,0 +1,22 @@
+{
+  "teamId": "1234567890123456789",
+  "fileKeys": [],
+  "teamUrl": "https://www.figma.com/files/team/1234567890123456789/example",
+  "captureMode": "figma-plugin",
+  "publicBaseUrl": "https://figma-handoff.example.internal",
+  "trustedUserHeader": "x-auth-request-email",
+  "authMode": "cidr-only",
+  "allowedCidrs": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
+  "profile": "kclios-uikit-snapkit",
+  "syncIntervalMinutes": 10,
+  "servicePort": 8788,
+  "webPort": 8787,
+  "mcpUrl": "http://127.0.0.1:3845/mcp",
+  "mcpDailyLimit": 150,
+  "mcpPerMinuteLimit": 10,
+  "allowLocalhostWithoutSso": true,
+  "syncCutoffDate": "2026-01-01",
+  "syncCutoffTimeZone": "Asia/Shanghai",
+  "cutoffOverrideFileKeys": [],
+  "captureAutomationPausedFileKeys": []
+}

@@ -1,0 +1,77 @@
+{
+  "name": "figma-codex-handoff",
+  "version": "0.1.0",
+  "description": "Local-first Figma design delivery portal for Codex and coding agents.",
+  "private": true,
+  "license": "MIT",
+  "author": "UncleJoker",
+  "homepage": "https://github.com/UncleJoker/FigmaCodexHandoff#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UncleJoker/FigmaCodexHandoff.git"
+  },
+  "bugs": {
+    "url": "https://github.com/UncleJoker/FigmaCodexHandoff/issues"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev",
+    "dev:service": "node --watch service/index.mjs",
+    "service:start": "node service/index.mjs",
+    "setup": "node scripts/setup.mjs",
+    "setup:credentials": "node scripts/setup-credentials.mjs",
+    "setup:figma-login": "node scripts/setup-figma-login.mjs",
+    "config:cutoff": "node scripts/configure-cutoff.mjs",
+    "config:automation-file": "node scripts/configure-automation-file.mjs",
+    "launchd:install": "node scripts/install-launch-agents.mjs",
+    "launchd:uninstall": "node scripts/uninstall-launch-agents.mjs",
+    "lan:configure": "node scripts/render-caddy-config.mjs",
+    "sync:once": "node service/sync-once.mjs",
+    "capture:recent": "node scripts/enqueue-recent-capture.mjs",
+    "package:lan": "node scripts/package-lan.mjs",
+    "package:lan:code": "node scripts/package-lan.mjs --without-storage",
+    "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build",
+    "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
+    "test": "npm run build && node --test --test-concurrency=1 tests/*.test.mjs",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "archiver": "^8.0.0",
+    "drizzle-orm": "0.45.2",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "sharp": "^0.35.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.37.1",
+    "@eslint/js": "9.39.4",
+    "@next/eslint-plugin-next": "16.2.6",
+    "@tailwindcss/postcss": "4.2.1",
+    "@types/node": "22.19.19",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.0.2",
+    "@vitejs/plugin-rsc": "0.5.26",
+    "drizzle-kit": "0.31.10",
+    "eslint": "9.39.4",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "16.4.0",
+    "react-server-dom-webpack": "19.2.6",
+    "tailwindcss": "4.2.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.59.3",
+    "vinext": "1.0.0-beta.2",
+    "vite": "8.0.13",
+    "wrangler": "4.92.0"
+  },
+  "type": "module",
+  "overrides": {
+    "fast-uri": "3.1.5"
+  }
+}

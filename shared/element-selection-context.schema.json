@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://figma-handoff.internal/schemas/element-selection-context-v1.json",
+  "title": "ElementSelectionContextV1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "screenId",
+    "screenNodeHash",
+    "selectionHash",
+    "nodeIds",
+    "bounds",
+    "generatedAt"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "screenId": { "type": "string" },
+    "screenNodeHash": { "type": "string" },
+    "selectionHash": { "type": "string" },
+    "nodeIds": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "commonAncestorId": { "type": ["string", "null"] },
+    "bounds": {
+      "type": "object",
+      "required": ["relativeX", "relativeY", "width", "height"]
+    },
+    "generatedAt": { "type": "string" }
+  },
+  "additionalProperties": true
+}

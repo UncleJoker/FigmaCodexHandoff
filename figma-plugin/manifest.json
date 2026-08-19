@@ -1,0 +1,14 @@
+{
+  "name": "Figma Codex 本机采集",
+  "id": "1517347759123456789",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma", "dev"],
+  "capabilities": ["inspect"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["http://localhost:8788"],
+    "reasoning": "将当前打开的 Figma 文件只读导出到本机 Figma Codex Handoff 服务。"
+  }
+}

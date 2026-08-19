@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://internal.kclios/design-group-v1.schema.json",
+  "title": "DesignGroupV1",
+  "type": "object",
+  "required": ["schemaVersion", "group_id", "file_key", "page_id", "name", "kind", "source", "members"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "group_id": { "type": "string" },
+    "file_key": { "type": "string" },
+    "page_id": { "type": "string" },
+    "section_id": { "type": ["string", "null"] },
+    "section_path": { "type": "string" },
+    "name": { "type": "string" },
+    "kind": { "enum": ["flow", "asset-set", "component-set", "collection"] },
+    "source": { "enum": ["section", "prototype", "spatial", "manual"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["screen_id", "lane_name", "lane_order", "step_index"],
+        "properties": {
+          "screen_id": { "type": "string" },
+          "lane_name": { "type": "string" },
+          "lane_order": { "type": "integer", "minimum": 0 },
+          "step_index": { "type": "integer", "minimum": 0 },
+          "canvas_x": { "type": ["number", "null"] },
+          "canvas_y": { "type": ["number", "null"] },
+          "canvas_width": { "type": ["number", "null"] },
+          "canvas_height": { "type": ["number", "null"] }
+        }
+      }
+    }
+  }
+}

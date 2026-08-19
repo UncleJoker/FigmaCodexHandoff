@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://figma-handoff.internal/schemas/screen-context-v2.json",
+  "title": "ScreenContextV2",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "screenId",
+    "file",
+    "page",
+    "frame",
+    "canvas",
+    "elements",
+    "assets",
+    "annotations",
+    "components"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "screenId": { "type": "string" },
+    "nodeHash": { "type": "string" },
+    "file": { "type": "object" },
+    "page": { "type": "object" },
+    "sectionPath": { "type": "array", "items": { "type": "string" } },
+    "frame": { "type": "object" },
+    "canvas": { "type": "object" },
+    "elements": { "type": "array" },
+    "variables": { "type": "object" },
+    "assets": { "type": "array" },
+    "elementAssets": { "type": "array" },
+    "imageExports": { "type": "array" },
+    "annotations": { "type": "array" },
+    "components": { "type": "array" },
+    "interactions": { "type": "array" },
+    "mcpDesignContext": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

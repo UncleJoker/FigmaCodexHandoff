@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { color-scheme: light dark; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { margin: 0; padding: 18px; background: var(--figma-color-bg); color: var(--figma-color-text); }
+    h1 { margin: 0 0 6px; font-size: 18px; }
+    .hint { margin: 0 0 16px; color: var(--figma-color-text-secondary); font-size: 12px; line-height: 1.5; }
+    label { display: block; margin: 12px 0 5px; font-size: 12px; font-weight: 600; }
+    input, select { box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--figma-color-border); border-radius: 6px; background: var(--figma-color-bg-secondary); color: var(--figma-color-text); }
+    .check { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; line-height: 1.4; }
+    .check input { width: 16px; height: 16px; margin: 1px 0 0; }
+    .actions { display: flex; gap: 8px; margin-top: 18px; }
+    button { flex: 1; height: 36px; border: 0; border-radius: 7px; font-weight: 600; cursor: pointer; }
+    #worker { background: #18a0fb; color: white; }
+    #start { background: var(--figma-color-bg-brand-tertiary); color: var(--figma-color-text-brand); }
+    #cancel { background: var(--figma-color-bg-tertiary); color: var(--figma-color-text); }
+    button:disabled { opacity: .45; cursor: default; }
+    #status { margin-top: 16px; padding: 12px; min-height: 42px; border-radius: 8px; background: var(--figma-color-bg-secondary); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+    progress { width: 100%; margin-top: 10px; accent-color: #18a0fb; }
+    .success { color: #14ae5c; }
+    .error { color: #f24822; }
+  </style>
+</head>
+<body>
+  <h1>Figma Codex 本机采集</h1>
+  <p class="hint">直接读取当前打开的 Figma 文件，不使用 REST API。数据只发送到本机 127.0.0.1。</p>
+
+  <label for="fileKey">Figma 文件链接或 File Key</label>
+  <input id="fileKey" placeholder="粘贴 design 链接或文件 Key">
+
+  <label for="fileName">文件名称</label>
+  <input id="fileName" placeholder="例如：笔记">
+
+  <label for="projectName">站点一级目录</label>
+  <input id="projectName" value="本机 Figma Desktop">
+
+  <label for="scope">采集范围</label>
+  <select id="scope">
+    <option value="file">当前文件的全部 Page</option>
+    <option value="page">当前 Page</option>
+    <option value="selection">当前选中的 Frame / 流程</option>
+  </select>
+
+  <label class="check">
+    <input id="includeAssets" type="checkbox">
+    <span>仅手动采集时额外预导出独立 SVG（完整矢量路径始终保存在元素树中）</span>
+  </label>
+
+  <div class="actions">
+    <button id="worker">启动队列 Worker</button>
+  </div>
+  <div class="actions">
+    <button id="start">开始采集</button>
+    <button id="cancel" disabled>停止</button>
+  </div>
+  <progress id="progress" value="0" max="1" hidden></progress>
+  <div id="status">等待 Figma 文件信息…</div>
+
+  <script>
+    const endpoint = "http://localhost:8788";
+    const fileKeyInput = document.querySelector("#fileKey");
+    const fileNameInput = document.querySelector("#fileName");
+    const projectNameInput = document.querySelector("#projectName");
+    const scopeInput = document.querySelector("#scope");
+    const includeAssetsInput = document.querySelector("#includeAssets");
+    const workerButton = document.querySelector("#worker");
+    const startButton = document.querySelector("#start");
+    const cancelButton = document.querySelector("#cancel");
+    const progress = document.querySelector("#progress");
+    const status = document.querySelector("#status");
+    function readStorage(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+    function writeStorage(key, value) {
+      try { localStorage.setItem(key, value); } catch { /* Figma's opaque plugin iframe may disable localStorage. */ }
+    }
+    const generatedWorkerId = globalThis.crypto && typeof globalThis.crypto.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `figma-worker-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    let workerId = generatedWorkerId;
+    let workerRunning = false;
+    let activeWorkerRegistration = null;
+    let activeVersionPageNames = [];
+
+    function parseFileKey(value) {
+      const trimmed = value.trim();
+      const match = trimmed.match(/figma\.com\/(?:design|file)\/([A-Za-z0-9]+)/i);
+      return match ? match[1] : trimmed;
+    }
+
+    function comparableFileName(value) {
+      return String(value || "").normalize("NFKC").toLocaleLowerCase().replace(/[\s_\-–—·・]+/g, "");
+    }
+
+    async function gzipJson(payload) {
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      if (typeof CompressionStream !== "function") return { body: bytes, encoding: null };
+      const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+      return { body: await new Response(stream).arrayBuffer(), encoding: "gzip" };
+    }
+
+    async function fetchWithTimeout(url, options, timeoutMs = 120000) {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error(`上传超过 ${Math.round(timeoutMs / 1000)} 秒`);
+        throw error;
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    }
+
+    async function postJson(pathname, payload) {
+      const encoded = await gzipJson(payload);
+      const inlineUploadLimit = 24 * 1024 * 1024;
+      const uploadChunkSize = 6 * 1024 * 1024;
+      if (encoded.body.byteLength > inlineUploadLimit && pathname.includes("/screen")) {
+        const uploadId = typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+        const totalChunks = Math.ceil(encoded.body.byteLength / uploadChunkSize);
+        for (let index = 0; index < totalChunks; index += 1) {
+          const chunk = encoded.body.slice(index * uploadChunkSize, Math.min(encoded.body.byteLength, (index + 1) * uploadChunkSize));
+          const chunkResponse = await fetchWithTimeout(`${endpoint}/api/local-capture/uploads/${encodeURIComponent(uploadId)}/chunks/${index}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "X-Upload-Total": String(totalChunks),
+              "X-Upload-Encoding": encoded.encoding || "identity",
+            },
+            body: chunk,
+          });
+          const chunkResult = await chunkResponse.json().catch(() => ({}));
+          if (!chunkResponse.ok) throw new Error(chunkResult.error || `UI 分片 ${index + 1}/${totalChunks} 上传失败`);
+        }
+        const response = await fetchWithTimeout(endpoint + pathname, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chunkUploadId: uploadId }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `本机服务返回 ${response.status}`);
+        return result;
+      }
+      const headers = { "Content-Type": "application/json" };
+      if (encoded.encoding) headers["Content-Encoding"] = encoded.encoding;
+      const response = await fetchWithTimeout(endpoint + pathname, { method: "POST", headers, body: encoded.body });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || `本机服务返回 ${response.status}`);
+      return result;
+    }
+
+    function setRunning(running) {
+      startButton.disabled = running;
+      cancelButton.disabled = !running;
+      fileKeyInput.disabled = running;
+      fileNameInput.disabled = running;
+      projectNameInput.disabled = running;
+      scopeInput.disabled = running;
+      includeAssetsInput.disabled = running;
+      progress.hidden = !running;
+    }
+
+    function validatedOptions() {
+      const fileKey = parseFileKey(fileKeyInput.value);
+      if (!/^[A-Za-z0-9]+$/.test(fileKey)) throw new Error("请粘贴有效的 Figma Design 链接或 File Key。");
+      if (!fileNameInput.value.trim()) throw new Error("请输入文件名称。");
+      writeStorage(`figma-codex-file-key:${fileNameInput.value.trim()}`, fileKey);
+      return {
+        workerId,
+        fileKey,
+        fileName: fileNameInput.value.trim(),
+        projectName: projectNameInput.value.trim() || "本机 Figma Desktop",
+        includeElementAssets: includeAssetsInput.checked,
+      };
+    }
+
+    workerButton.addEventListener("click", () => {
+      if (workerRunning) {
+        parent.postMessage({ pluginMessage: { type: "stop-worker" } }, "*");
+        return;
+      }
+      try {
+        // 队列优先保存完整元素树、页面截图和原始图片。逐叶子 SVG 导出会阻塞
+        // Figma 插件线程，独立矢量由组件包按逻辑选区交付。
+        const options = { ...validatedOptions(), includeElementAssets: false };
+        writeStorage(`figma-codex-worker-enabled:${options.fileName}`, "1");
+        parent.postMessage({ pluginMessage: { type: "start-worker", options } }, "*");
+      } catch (error) {
+        status.className = "error";
+        status.textContent = error.message;
+      }
+    });
+
+    startButton.addEventListener("click", () => {
+      const fileKey = parseFileKey(fileKeyInput.value);
+      if (!/^[A-Za-z0-9]+$/.test(fileKey)) {
+        status.className = "error";
+        status.textContent = "请粘贴有效的 Figma Design 链接或 File Key。";
+        return;
+      }
+      if (!fileNameInput.value.trim()) {
+        status.className = "error";
+        status.textContent = "请输入文件名称。";
+        return;
+      }
+      setRunning(true);
+      status.className = "";
+      status.textContent = "正在扫描当前范围…";
+      parent.postMessage({ pluginMessage: { type: "start", options: {
+        fileKey,
+        fileName: fileNameInput.value.trim(),
+        projectName: projectNameInput.value.trim() || "本机 Figma Desktop",
+        scope: scopeInput.value,
+        includeElementAssets: includeAssetsInput.checked,
+      } } }, "*");
+    });
+
+    cancelButton.addEventListener("click", () => {
+      cancelButton.disabled = true;
+      status.textContent = "正在当前 UI 完成后安全停止…";
+      parent.postMessage({ pluginMessage: { type: "cancel" } }, "*");
+    });
+
+    window.onmessage = async (event) => {
+      const message = event.data.pluginMessage;
+      if (!message) return;
+      if (message.type === "ready") {
+        let automationTarget = null;
+        if (!message.fileKey && !message.savedFileKey) {
+          try {
+            const automationResponse = await fetch(`${endpoint}/api/local-capture/automation/current-file?fileName=${encodeURIComponent(message.fileName || "")}`);
+            if (automationResponse.ok) automationTarget = (await automationResponse.json()).target || null;
+          } catch {
+            // A missing queue target leaves manual collection available without blocking the plugin.
+          }
+        }
+        const currentFileName = String(message.fileName || "").trim();
+        const queuedFileName = String(automationTarget?.fileName || "").trim();
+        const targetMatchesOpenFile = automationTarget
+          && comparableFileName(queuedFileName) === comparableFileName(currentFileName);
+        const savedFileKey = message.savedFileKey || readStorage(`figma-codex-file-key:${message.fileName}`) || "";
+        const workerIdentity = fileKeyInput.value || message.fileName;
+        // Every plugin launch is a distinct Worker session. A fresh ID lets the
+        // queue fence off a wedged Figma connection while a retry starts cleanly.
+        workerId = generatedWorkerId;
+        writeStorage(`figma-codex-worker-id:${workerIdentity}`, workerId);
+        fileKeyInput.value = message.fileKey || savedFileKey || (targetMatchesOpenFile ? automationTarget.fileKey : "");
+        fileNameInput.value = message.fileName === "Document" ? (targetMatchesOpenFile ? queuedFileName : "") : message.fileName;
+        status.textContent = `当前 Page：${message.currentPage}\n已选择 ${message.selectionCount} 个节点。`;
+        // This development plugin is launched by the macOS capture agent, so it immediately
+        // becomes the worker for the open file without asking an operator to fill the form.
+        if (fileKeyInput.value && !workerRunning) {
+          window.setTimeout(() => workerButton.click(), 0);
+        } else if (automationTarget && !targetMatchesOpenFile) {
+          status.className = "error";
+          status.textContent = `自动采集等待文件切换\n当前：${currentFileName || "未知文件"}\n目标：${queuedFileName}`;
+        }
+        return;
+      }
+      if (message.type === "api-request") {
+        try {
+          const payload = await postJson(message.pathname, message.payload);
+          parent.postMessage({ pluginMessage: { type: "api-response", requestId: message.requestId, ok: true, payload } }, "*");
+        } catch (error) {
+          parent.postMessage({ pluginMessage: { type: "api-response", requestId: message.requestId, ok: false, error: error.message } }, "*");
+        }
+        return;
+      }
+      if (message.type === "progress") {
+        progress.max = Math.max(1, message.total);
+        progress.value = message.processed;
+        const verb = message.phase === "export" ? "正在导出" : "已写入本机站点";
+        status.textContent = `${verb} ${message.processed}/${message.total}\n${message.name}`;
+        return;
+      }
+      if (message.type === "complete") {
+        setRunning(false);
+        progress.hidden = false;
+        progress.value = progress.max;
+        status.className = "success";
+        status.textContent = `采集完成\n检查 ${message.result.processed} 个 UI，实际更新 ${message.result.changed} 个。`;
+        return;
+      }
+      if (message.type === "failed") {
+        setRunning(false);
+        status.className = "error";
+        status.textContent = `采集失败：${message.error}`;
+        return;
+      }
+      if (message.type === "worker-state") {
+        workerRunning = message.running;
+        activeWorkerRegistration = message.registration;
+        workerButton.textContent = workerRunning ? "停止队列 Worker" : "启动队列 Worker";
+        fileKeyInput.disabled = workerRunning;
+        fileNameInput.disabled = workerRunning;
+        projectNameInput.disabled = workerRunning;
+        includeAssetsInput.disabled = workerRunning;
+        if (workerRunning && !message.job) {
+          status.className = "success";
+          status.textContent = "队列 Worker 在线\n等待当前 Figma 文件的采集任务…";
+        }
+        return;
+      }
+      if (message.type === "queue-progress") {
+        if (activeWorkerRegistration) {
+          activeWorkerRegistration.progressMessage = `${message.name}${message.stage ? ` · ${message.stage}` : ""}`;
+          activeWorkerRegistration.progressProcessed = message.processed;
+          activeWorkerRegistration.progressTotal = message.total;
+        }
+        progress.hidden = false;
+        progress.max = Math.max(1, message.total);
+        progress.value = message.processed;
+        status.className = "";
+        const versionScope = activeVersionPageNames.length ? `\n版本 Page：${activeVersionPageNames.join("、")}` : "";
+        status.textContent = `队列采集 ${message.processed}/${message.total}\n${message.job.scope_label} · ${message.name}${message.stage ? `\n${message.stage}` : ""}${versionScope}`;
+        return;
+      }
+      if (message.type === "queue-scope") {
+        activeVersionPageNames = message.pageNames || [];
+        status.className = "";
+        status.textContent = `已限定最高 ${activeVersionPageNames.length} 个版本 Page\n${activeVersionPageNames.join("、")}\n共 ${message.total} 个 UI`;
+        return;
+      }
+      if (message.type === "queue-complete") {
+        activeVersionPageNames = [];
+        progress.value = progress.max;
+        status.className = "success";
+        status.textContent = `队列任务完成\n${message.job.scope_label}`;
+        return;
+      }
+      if (message.type === "queue-failed") {
+        status.className = "error";
+        status.textContent = `队列任务暂停：${message.error}`;
+        return;
+      }
+      if (message.type === "worker-recovery") {
+        status.className = "";
+        status.textContent = message.message;
+      }
+    };
+
+    window.setInterval(async () => {
+      if (!workerRunning || !activeWorkerRegistration) return;
+      try {
+        const heartbeat = await postJson("/api/local-capture/workers/heartbeat", activeWorkerRegistration);
+        if (heartbeat.cancelRequested) parent.postMessage({ pluginMessage: { type: "worker-cancel-request" } }, "*");
+      } catch (error) {
+        status.className = "error";
+        status.textContent = `Worker 与本机服务断开：${error.message}`;
+      }
+    }, 15000);
+    parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
+  </script>
+</body>
+</html>
