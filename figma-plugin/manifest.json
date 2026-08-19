@@ -1,6 +1,6 @@
 {
-  "name": "Figma Codex 本机采集",
-  "id": "1517347759123456789",
+  "name": "Figma Codex 自动采集 v2",
+  "id": "1517347759123456790",
   "api": "1.0.0",
   "main": "code.js",
   "ui": "ui.html",

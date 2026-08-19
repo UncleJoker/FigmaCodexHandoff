@@ -586,7 +586,7 @@ export function registerCaptureWorker(payload) {
        page_id = excluded.page_id, page_name = excluded.page_name, status = CASE
          WHEN capture_workers.active_job_id IS NULL THEN 'idle' ELSE capture_workers.status END,
        plugin_version = excluded.plugin_version, last_seen_at = excluded.last_seen_at,
-       error_message = CASE WHEN capture_workers.error_message = 'restart_required' AND CAST(excluded.plugin_version AS INTEGER) < 8
+       error_message = CASE WHEN capture_workers.error_message = 'restart_required' AND CAST(excluded.plugin_version AS INTEGER) < 12
          THEN capture_workers.error_message ELSE NULL END`,
     [workerId, fileKey, payload.fileName ?? fileKey, payload.pageId ?? null, payload.pageName ?? null, payload.pluginVersion ?? "1", seenAt],
   );
@@ -736,11 +736,14 @@ export function claimCaptureJob(payload) {
   expireCaptureLeases();
   const workerId = requireText(payload.workerId, "Worker ID");
   const fileKey = requireText(payload.fileKey, "File Key");
+  // Registration is the bootstrap handshake. Let the current plugin version
+  // clear a stale restart fence before evaluating it, otherwise the same
+  // healthy Worker can be rejected forever after a safe retry.
+  registerCaptureWorker(payload);
   const previousWorker = dbGet("SELECT error_message FROM capture_workers WHERE worker_id = ?", [workerId]);
   if (previousWorker?.error_message === "restart_required") {
-    return { job: null, restartRequired: true, minimumPluginVersion: "8" };
+    return { job: null, restartRequired: true, minimumPluginVersion: "12" };
   }
-  registerCaptureWorker(payload);
   const existingWorkerJob = dbGet(
     `SELECT j.* FROM capture_jobs j JOIN capture_workers w ON w.active_job_id = j.job_id
      WHERE w.worker_id = ? AND w.file_key = ? AND j.file_key = ? AND j.status IN ('claimed','running')`,
@@ -770,7 +773,7 @@ export function claimCaptureJob(payload) {
   if (!candidate) return { job: null };
   const registeredWorker = dbGet("SELECT * FROM capture_workers WHERE worker_id = ?", [workerId]);
   if (!workerSupportsJob(registeredWorker, candidate)) {
-    return { job: null, upgradeRequired: true, minimumPluginVersion: "8" };
+    return { job: null, upgradeRequired: true, minimumPluginVersion: "12" };
   }
   const claimedAt = nowIso();
   withTransaction(() => {

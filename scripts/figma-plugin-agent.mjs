@@ -18,7 +18,9 @@ const failedFileCooldownMs = 5 * 60_000;
 const figmaReadyTimeoutMs = 90_000;
 const figmaReadyPollMs = 2_500;
 const workerReadyTimeoutMs = 90_000;
-const pluginName = "Figma Codex 本机采集";
+// A distinct development-plugin identity prevents Figma from launching an old
+// registration when several historical manifests share the former name.
+const pluginName = "Figma Codex 自动采集 v2";
 let lastOpenedFileKey = "";
 let lastOpenTime = 0;
 let isLaunchingPlugin = false;
@@ -188,6 +190,18 @@ async function relaunchCollectorPlugin(target) {
   await runAutomation(pluginName, target);
 }
 
+// A native Figma plugin loader can remain visible even though no plugin code
+// has started. Reusing that window only repeats the same wedged loader, so the
+// one permitted recovery is a safe app restart followed by a canonical import.
+async function recoverStalledPluginLoader(target) {
+  await reportRecovery(target, "restarting_figma", "插件 Loader 未产生 Worker，正在安全重启并重新导入唯一采集插件");
+  await restartFigmaSafely(target);
+  await waitForFigmaDocumentReady(target, 60_000);
+  await runAutomation("__import__", target);
+  await delay(2_000);
+  await runAutomation(pluginName, target);
+}
+
 async function nextTarget() {
   const requestUrl = new URL(`${apiBaseUrl}/api/local-capture/automation/next`);
   const currentTime = Date.now();
@@ -326,9 +340,9 @@ async function launchPluginForTarget(target) {
     // and Automation permissions. Executing Contents/MacOS/applet directly is denied.
     await startCollectorPlugin(target);
     if (!await waitForTargetJobClaim(target)) {
-      // A slow Worker receives a second exact launch without duplicating its
-      // manifest. Only a genuinely absent registration is imported again.
-      await relaunchCollectorPlugin(target);
+      // No claim after the full bootstrap window proves that the native loader
+      // did not start plugin code. Restart once without cancelling the job.
+      await recoverStalledPluginLoader(target);
       if (!await waitForTargetJobClaim(target)) {
         throw new Error(`目标文件 Worker 已打开但任务未被领取：${target.fileName}`);
       }

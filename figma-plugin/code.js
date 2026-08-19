@@ -418,7 +418,7 @@ function workerRegistration() {
     fileName: workerOptions.fileName,
     pageId: figma.currentPage.id,
     pageName: figma.currentPage.name,
-    pluginVersion: "8",
+    pluginVersion: "12",
   };
 }
 
